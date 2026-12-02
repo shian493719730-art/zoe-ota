@@ -1,5 +1,5 @@
 """活动报告：固定四段（基本情况 / 展位与活动参与 / 线上曝光与社媒 / 复盘与不足）。
-流程：材料 → 大模型写出 sections.json（可人工改）→ 渲染成 Markdown 和 PPT。
+流程：材料 → 大模型写出 sections.json（可人工改）→ 默认生成 Word，按明确请求生成 PPT。
 sections.json 单独落盘，你改完文字后用 --render-only 重新出 PPT，不再花模型额度。"""
 from __future__ import annotations
 import json
@@ -11,6 +11,7 @@ from . import prompts
 from .docs import read_folder
 from .llm import LLM
 from .monitor import load_event
+from .word_export import write_document
 
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
 
@@ -56,7 +57,7 @@ def build_sections(event_dir: Path, cfg: dict, llm: LLM, log=print) -> dict:
 
 
 # ---------------------------------------------------------------- Markdown
-def render_markdown(sections: dict, ev: dict, mon: dict | None) -> str:
+def render_text(sections: dict, ev: dict, mon: dict | None) -> str:
     s = sections
     L = [
         f"# {ev['name']} 活动总结与战略复盘报告",
@@ -110,16 +111,18 @@ def render_markdown(sections: dict, ev: dict, mon: dict | None) -> str:
 
     if unfound:
         L += [
-            "### 🔴 重点媒体未检出清单（需人工排查或 PR 补发）",
+            "### 重点媒体检索与核实状态",
             "",
-            "| 目标重点媒体 | 当前状态 | 诊断推测原因 | 建议公关动作 |",
+            "| 目标重点媒体 | 当前状态 | 已知限制 | 核对动作 |",
             "|:---|:---:|:---|:---|"
         ]
-        for name in unfound:
-            L.append(f"| **{name}** | ❌ 未自动检出 | 媒体可能采用别名、付费墙后发布或发稿延期 | 建议欧洲 PR 团队定向致信记者索要专访链接或确认通稿发布档期 |")
+        from .monitor import render_watch_status
+        for w in (mon or {}).get("watchlist", []):
+            if not w.get("hits"):
+                L.append(f"| **{w['name']}** | {render_watch_status(w)} | 当前证据不足以判断原因 | 检查检索记录，重试或人工核对 |")
         L.append("")
     else:
-        L += ["- ✅ **重点媒体检索状态**：所有监控目标重点媒体均已检出报道！", ""]
+        L += ["- 重点媒体检索状态：" + ("本次已确认的报道见下方来源。" if found else "尚无监测记录，请先执行监测。"), ""]
 
     if gaps:
         L += ["### 📋 业务数据缺口与待补凭证", ""]
@@ -172,7 +175,7 @@ def render_markdown(sections: dict, ev: dict, mon: dict | None) -> str:
     L += [
         "---",
         "",
-        "## 04 🚀 战略复盘与高管决策推进（下一步闭环）",
+        "## 04 复盘与不足：战略决策推进与下一步闭环",
         ""
     ]
     if r.get("next_steps"):
@@ -399,7 +402,7 @@ def render_pptx(sections: dict, ev: dict, mon: dict | None, out_path: Path, phot
 
 
 
-def render_all(event_dir: Path, cfg: dict, sections: dict | None = None, log=print) -> dict:
+def render_all(event_dir: Path, cfg: dict, sections: dict | None = None, log=print, include_pptx: bool = False) -> dict:
     event_dir = Path(event_dir)
     ev = load_event(event_dir)
     out = event_dir / "outputs"
@@ -411,7 +414,8 @@ def render_all(event_dir: Path, cfg: dict, sections: dict | None = None, log=pri
     if mp.exists():
         mon = json.loads(mp.read_text(encoding="utf-8"))
     photos = sorted([p for p in (event_dir / "photos").glob("*") if p.suffix.lower() in PHOTO_EXT]) if (event_dir / "photos").exists() else []
-    md = out / "report.md"
-    md.write_text(render_markdown(sections, ev, mon), encoding="utf-8")
-    pp = render_pptx(sections, ev, mon, out / "report.pptx", photos)
-    return {"md": md, "pptx": pp}
+    word = write_document(out / "report.docx", f"活动复盘报告 {ev['name']}", render_text(sections, ev, mon), images=photos)
+    files = {"docx": word}
+    if include_pptx:
+        files["pptx"] = render_pptx(sections, ev, mon, out / "report.pptx", photos)
+    return files

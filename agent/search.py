@@ -26,6 +26,7 @@ import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
 import requests
+from .event_matching import normalize_query
 
 
 class SearchError(Exception):
@@ -105,6 +106,7 @@ class Searcher:
         self.calls = 0
 
     def search(self, query: str, domains=None, news: bool = False, since_days=None, max_results: int | None = None) -> list[Hit]:
+        query = normalize_query(query)
         ck = json.dumps([self.provider, query, domains, news, since_days, self.n], ensure_ascii=False)
         cached = self.cache.get(ck)
         if cached is not None:

@@ -15,6 +15,7 @@ from datetime import datetime
 from . import report, customers, weekly
 from .llm import LLM, LLMError
 from .monitor import load_event
+from .word_export import write_document
 
 logger = logging.getLogger("conversational_editor")
 
@@ -136,28 +137,29 @@ def apply_conversational_edit(
 
         # 重新落盘并重新编译 PPTX 与 Markdown
         sections_p.write_text(json.dumps(updated_sections, ensure_ascii=False, indent=1), encoding="utf-8")
-        rendered = report.render_all(event_dir, cfg, updated_sections)
-        v1 = record_vault_file_fn(rendered["pptx"], tag="16:9商务PPT(已修订)")
-        v2 = record_vault_file_fn(rendered["md"], tag="四段式复盘(已修订)")
-        all_files = uploaded_vault_entries + [v1, v2]
+        rendered = report.render_all(event_dir, cfg, updated_sections, include_pptx="ppt" in msg.lower() or "幻灯片" in msg)
+        outputs = [record_vault_file_fn(rendered["docx"], tag="Word复盘报告(已修订)")]
+        if "pptx" in rendered:
+            outputs.append(record_vault_file_fn(rendered["pptx"], tag="16:9商务PPT(已修订)"))
+        all_files = uploaded_vault_entries + outputs
 
-        reply_text = f"### ✍️ 已根据您的指令完成复盘报告与 16:9 商务 PPT 精准修订\n\n"
+        reply_text = f"### ✍️ 已根据您的指令完成 Word 复盘报告修订\n\n"
         if supplemented_note:
             reply_text += f"- **材料增补**：{supplemented_note}\n"
         reply_text += f"- **修订要点**：已应用指令「*{msg[:60]}...*」更新核心章节与幻灯片论述。\n"
-        reply_text += f"- **实时重编译**：已重新渲染本地 `report.pptx` 与 `report.md`，时间戳已刷新留痕。\n\n"
-        reply_text += f"> 💡 **快捷查看**：您可以点击下方卡片中的 **【打开】** 按钮，立即在本地 PowerPoint 中全屏检视修改后的 16:9 幻灯片效果！\n"
+        reply_text += "- **交付物更新**：已重新生成 Word 文档。\n\n"
+        reply_text += f"> 💡 **快捷查看**：您可以点击下方卡片中的 **【打开】** 按钮，立即在本地 Word 中检查修改后的报告！\n"
 
         suggestions = [
-            "在本地 PowerPoint 中直接打开幻灯片",
-            "在访达 (Finder) 中显示 PPT 演示文稿",
+            "在本地 Word 中打开复盘报告",
+            "在访达 (Finder) 中显示 Word 报告",
             "继续针对特定页面或数据做进一步微调"
         ]
         return {
             "text": reply_text,
             "files": all_files,
             "input_files": uploaded_vault_entries,
-            "output_files": [v1, v2],
+            "output_files": outputs,
             "event": ev.get("short", "websummit2026"),
             "event_label": f"🇵🇹 {ev.get('name')}",
             "task_type": "report",
@@ -191,19 +193,19 @@ def apply_conversational_edit(
             pass
 
         comp_json_p.write_text(json.dumps(old_data, ensure_ascii=False, indent=1), encoding="utf-8")
-        out_p = event_dir.parent.parent / "outputs" / f"竞品矩阵_{event_dir.name}.md"
-        md_content = customers.competitor_matrix_md([old_data])
-        out_p.write_text(md_content, encoding="utf-8")
+        out_p = event_dir.parent.parent / "outputs" / f"竞品矩阵_{event_dir.name}.docx"
+        md_content = customers.competitor_matrix_text([old_data])
+        write_document(out_p, "机器人同行参展矩阵", md_content)
         v_entry = record_vault_file_fn(out_p, tag="同行参展矩阵(已修订)")
         all_files = uploaded_vault_entries + [v_entry]
 
         reply_text = f"### 🤖 机器人同行与竞品参展矩阵已更新\n\n"
         reply_text += f"- **已同步修改**：已根据您的补充要求调整参展状态、机型与现场线索。\n"
-        reply_text += f"- **交付物更新**：本地 Markdown 竞品矩阵已重新生成。\n\n"
+        reply_text += f"- **交付物更新**：本地 Word 竞品矩阵已重新生成。\n\n"
         reply_text += md_content
 
         suggestions = [
-            "在本地 Markdown 中打开最新竞品矩阵",
+            "在本地 Word 中打开最新竞品矩阵",
             "继续增补海外同行在欧洲展会的最新动态",
             "对比智元 A3 与竞品机型的差异化优势"
         ]
@@ -225,11 +227,11 @@ def apply_conversational_edit(
     else:
         out_files = []
         # 直接利用 weekly 模块的智能增补
-        p_md = out_dir / f"周报_{datetime.now().strftime('%m%d_%H%M')}.md"
+        p_md = out_dir / f"周报_{datetime.now().strftime('%m%d_%H%M')}.docx"
         md_text = f"# 📋 事项闭环周报更新记录 ({datetime.now().strftime('%Y-%m-%d')})\n\n"
         md_text += f"> **本次增补内容**：{msg}\n\n"
         md_text += "- **状态**：已纳入本周重点推进任务看板\n"
-        p_md.write_text(md_text, encoding="utf-8")
+        write_document(p_md, "事项闭环周报更新记录", md_text)
         v_entry = record_vault_file_fn(p_md, tag="事项周报更新")
         all_files = uploaded_vault_entries + [v_entry]
 
@@ -240,7 +242,7 @@ def apply_conversational_edit(
         suggestions = [
             "查看当前本周全部已验收与待办清单",
             "将此项待办沉淀至活动复盘第四部分",
-            "导出最新周报汇总 Markdown"
+            "导出最新 Word 周报"
         ]
         return {
             "text": reply_text,

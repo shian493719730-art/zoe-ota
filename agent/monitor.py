@@ -21,6 +21,8 @@ from . import prompts
 from .search import Searcher, SearchError, Hit
 from .web import Fetcher, domain_of, can_fetch
 from .llm import LLM, LLMError, BudgetExceeded
+from .word_export import write_document
+from .event_matching import event_aliases, matches_alias
 
 TLD_COUNTRY = {"cn": "CN", "pt": "PT", "de": "DE", "fr": "FR", "it": "IT", "es": "ES", "uk": "GB",
                "nl": "NL", "pl": "PL", "be": "BE", "ch": "CH", "at": "AT", "ie": "IE", "se": "SE"}
@@ -109,7 +111,9 @@ def plan_queries(ev: dict, cfg: dict, max_queries: int = 30) -> list[dict]:
         dom = cfg.get("social_domains", {}).get(plat)
         if dom:
             add(f'"{primary}" "{kws[0]}"', "social", "web", [dom], plat)
-    return plan[:max_queries]
+    # 预算紧张时，先完成通用查询和配置的重点媒体，再做产品及扩展检索。
+    priority = {"core": 0, "core_cn": 0, "watch": 1}
+    return sorted(plan, key=lambda item: priority.get(item["group"], 2))[:max_queries]
 
 
 # ---------------------------------------------------------------- YouTube / 自有数据
@@ -188,14 +192,19 @@ def run_monitor(event_dir: Path, cfg: dict, llm: LLM, searcher: Searcher, fetche
             pass
 
     plan = plan_queries(ev, cfg, max_queries)
+    for item in plan:
+        item["status"] = "not_searched"
     log(f"检索计划：{len(plan)} 条查询")
     pool: dict[str, dict] = {}
     consec_fail = 0
     for item in plan:
         try:
             hits = searcher.search(item["q"], item["domains"], item["kind"] == "news", since_days)
+            item["status"] = "success"
             consec_fail = 0
         except SearchError as e:
+            item["status"] = "failed"
+            item["error"] = str(e)
             notes.append(f"搜索失败「{item['q'][:40]}」：{e}")
             log(f"  ⚠ {e}")
             consec_fail += 1
@@ -204,6 +213,7 @@ def run_monitor(event_dir: Path, cfg: dict, llm: LLM, searcher: Searcher, fetche
                 break
             continue
         item["found"] = len(hits)
+        item["candidate_urls"] = [norm_url(h.url) for h in hits if h.url]
         for h in hits:
             if not h.url:
                 continue
@@ -240,7 +250,11 @@ def run_monitor(event_dir: Path, cfg: dict, llm: LLM, searcher: Searcher, fetche
             fetch_fail += 1
         blob = f"{h.title} {h.snippet} {text}"
         if "known" not in rec["groups"] and not mentions_brand(blob, cfg):
+            rec["screened"] = True
             continue  # 页面里压根没提到品牌 → 不浪费大模型额度
+        if "known" not in rec["groups"] and not any(matches_alias(blob + " " + h.url, a) for a in event_aliases(ev)):
+            rec["screened"] = True
+            continue  # 品牌相关不等于本次活动相关。
         user = (f"活动：{ev['name']}（{ev.get('start','')} ~ {ev.get('end','')}）\n品牌关键词：{', '.join(cfg['brand']['names'])}\n"
                 f"<<JSON>>{json.dumps({'url': h.url, 'title': h.title or page.get('title',''), 'date': h.date, 'text': (text or h.snippet)[:5000], 'fetched': page['ok']}, ensure_ascii=False)}<<END>>")
         try:
@@ -251,6 +265,7 @@ def run_monitor(event_dir: Path, cfg: dict, llm: LLM, searcher: Searcher, fetche
         except LLMError as e:
             notes.append(f"抽取失败 {h.url[:60]}: {e}")
             continue
+        rec["screened"] = True
         if not isinstance(x, dict) or not x.get("relevant"):
             continue
         country = info["country"] or x.get("country")
@@ -302,7 +317,9 @@ def run_monitor(event_dir: Path, cfg: dict, llm: LLM, searcher: Searcher, fetche
         notes.append("发现 YouTube 视频但未配置 YOUTUBE_API_KEY，播放量未读取")
 
     owned = load_owned_social(event_dir)
-    watch = watchlist_status(articles, cfg)
+    for item in plan:
+        item["unconfirmed_candidates"] = sum(not pool.get(u, {}).get("screened", False) for u in item.get("candidate_urls", []))
+    watch = watchlist_status(articles, cfg, plan)
     stats = summarize(articles, social, yt, owned)
 
     prev_p = out_dir / "monitor_latest.json"
@@ -324,19 +341,34 @@ def run_monitor(event_dir: Path, cfg: dict, llm: LLM, searcher: Searcher, fetche
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     (out_dir / f"monitor_{stamp}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     prev_p.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    (out_dir / "monitor_latest.md").write_text(render_monitor_md(result), encoding="utf-8")
+    write_document(out_dir / "monitor_latest.docx", f"媒体监测结果 {ev['name']}", render_monitor_text(result))
     return result
 
 
 # ---------------------------------------------------------------- 汇总
-def watchlist_status(articles: list[dict], cfg: dict) -> list[dict]:
+def watchlist_status(articles: list[dict], cfg: dict, queries: list[dict] | None = None) -> list[dict]:
     out = []
     for w in cfg.get("watchlist", []):
         hits = [a for a in articles if domain_of(a["url"]) == w["domain"] or domain_of(a["url"]).endswith("." + w["domain"])]
+        checked = [q for q in (queries or []) if q.get("watch") == w["name"]]
+        status = "hit" if hits else "not_found"
+        if not hits and queries is not None:
+            if not checked or all(q.get("status") == "not_searched" for q in checked): status = "not_searched"
+            elif any(q.get("status") == "failed" for q in checked): status = "search_failed"
+            elif any(q.get("unconfirmed_candidates", 0) for q in checked): status = "not_confirmed"
         out.append({"name": w["name"], "domain": w["domain"], "region": w.get("region"),
-                    "status": "hit" if hits else "not_found",
+                    "status": status,
+                    "queries_checked": sum(q.get("status") == "success" for q in checked),
+                    "candidate_count": sum(q.get("found", 0) for q in checked),
                     "hits": [{"title": a["title"], "url": a["url"], "date": a["date"]} for a in hits[:3]]})
     return out
+
+
+WATCH_STATUS_LABELS = {"hit": "已确认相关报道", "not_found": "本次检索未返回相关结果", "not_searched": "本次尚未检索", "search_failed": "检索失败，需重试", "not_confirmed": "已返回候选，尚未确认相关性"}
+
+
+def render_watch_status(w: dict) -> str:
+    return WATCH_STATUS_LABELS.get(w.get("status"), "状态待核实")
 
 
 def summarize(articles, social, yt, owned) -> dict:
@@ -359,7 +391,7 @@ def summarize(articles, social, yt, owned) -> dict:
     return st
 
 
-def render_monitor_md(r: dict) -> str:
+def render_monitor_text(r: dict) -> str:
     ev, st = r["event"], r["stats"]
     L = [f"# 监测结果｜{ev['name']}", f"运行时间：{r['run_at']}　调用：大模型 {r['usage']['llm_calls']} 次 / 搜索 {r['usage']['search_calls']} 次", ""]
     L.append("> 口径：以下为公开可检索到的**下限**，不是全量。自有账号真实曝光请填 social_manual.csv。")
@@ -378,7 +410,7 @@ def render_monitor_md(r: dict) -> str:
             h = w["hits"][0]
             L.append(f"| {w['name']} | ✅ 命中 | [{(h['title'] or h['url'])[:50]}]({h['url']}) {h['date'] or ''} |")
         else:
-            L.append(f"| {w['name']} | ❔ 未检索到 | 可能被付费墙/搜索引擎未收录，建议人工确认 |")
+            L.append(f"| {w['name']} | {render_watch_status(w)} | 请检查运行记录后重试或人工核对，不代表没有报道 |")
     L += ["", "## 报道清单", "| 日期 | 媒体 | 国家 | 级别 | 焦点 | 链接 |", "|---|---|---|---|---|---|"]
     for a in sorted(r["articles"], key=lambda x: (x["tier"], x["date"] or "9")):
         L.append(f"| {a['date'] or ''} | {a['outlet']} | {a['country'] or ''} | T{a['tier']} | {a['focus'] or ''} | [链接]({a['url']}) |")

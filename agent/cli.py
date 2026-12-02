@@ -13,6 +13,7 @@ import sys
 import time
 from datetime import date
 from pathlib import Path
+from .word_export import write_document, read_document
 
 from .config import load_config, event_path, events_dir
 from .llm import LLM, LLMError
@@ -100,7 +101,7 @@ def cmd_init_event(a, cfg):
         f"name: {a.name}\nshort: {a.short}\nstart: {a.start or ''}\nend: {a.end or ''}\nvenue: {a.venue or ''}\nbooth: {a.booth or ''}\n"
         f"keywords: [\"{a.name}\"]\nkeywords_cn: []\nextra_queries: []\nlocal_media_domains: []\nknown_links: []\n"
         f"# exhibitor_list_url: https://...   # 有展商名录页就填，竞品检索会更准\n", encoding="utf-8")
-    (d / "notes.md").write_text("# 负责人笔记（复盘与不足、现场情况、展位安排…随便写，AI 只依据这里和 docs/ 里的文档）\n", encoding="utf-8")
+    write_document(d / "docs" / "负责人笔记.docx", "负责人笔记", "请记录复盘与不足、现场情况、展位安排；只依据已有材料。")
     (d / "social_manual.csv").write_text("platform,url,impressions,likes,comments,shares,views,followers_gain,note\n"
                                          "# linkedin,https://...,12000,300,20,15,,120,示例行：以#开头的行会被忽略\n", encoding="utf-8")
     print(f"已创建 {d}\n  下一步：把周报/总结报告放进 docs/，运行 monitor 与 extract-metrics")
@@ -125,7 +126,7 @@ def cmd_monitor(a, cfg):
     for n in r["notes"][:6]:
         print("  ·", n)
     print(llm.usage_line(), f"；搜索 {se.calls} 次")
-    print(f"结果：{event_path(cfg, a.event) / 'outputs' / 'monitor_latest.md'}")
+    print(f"结果：{event_path(cfg, a.event) / 'outputs' / 'monitor_latest.docx'}")
     return 0
 
 
@@ -151,7 +152,7 @@ def cmd_report(a, cfg):
         sections = build_sections(d, cfg, llm)
         print(llm.usage_line())
     res = render_all(d, cfg, sections)
-    print(f"已生成：\n  {res['md']}\n  {res['pptx']}\n  （文字想改：编辑 outputs/report_sections.json 后加 --render-only 重新出 PPT，不花额度）")
+    print(f"已生成：\n  {res['docx']}\n  {res.get('pptx', 'Word报告已生成')}\n  （文字想改：编辑 outputs/report_sections.json 后加 --render-only 重新生成报告，不花额度）")
     return 0
 
 
@@ -172,19 +173,19 @@ def cmd_compare(a, cfg):
         print(f"  {n}: 可比总分 {s:.0f}")
     for w in out["warnings"]:
         print("  ⚠", w)
-    print(f"已生成：{files['md']}\n        {files['xlsx']}")
+    print(f"已生成：{files['docx']}\n        {files['xlsx']}")
     return 0
 
 
 def cmd_competitors(a, cfg):
-    from .customers import scan_competitors, competitor_matrix_md
+    from .customers import scan_competitors, competitor_matrix_text
     llm, se, fe = _clients(cfg)
     results = [scan_competitors(event_path(cfg, e), cfg, llm, se, fe) for e in a.events]
-    md = competitor_matrix_md(results)
+    md = competitor_matrix_text(results)
     out = events_dir(cfg).parent / "outputs"
     out.mkdir(exist_ok=True)
-    p = out / f"competitors_{date.today():%Y%m%d}.md"
-    p.write_text(md, encoding="utf-8")
+    p = out / f"competitors_{date.today():%Y%m%d}.docx"
+    write_document(p, "竞品参展矩阵", md)
     print(md)
     print(llm.usage_line(), f"；搜索 {se.calls} 次\n已保存 {p}")
     return 0
@@ -194,7 +195,7 @@ def cmd_leads(a, cfg):
     from .customers import segment_leads
     llm = LLM(cfg)
     r = segment_leads(event_path(cfg, a.event), Path(a.file), cfg, llm)
-    print(r["md"].read_text(encoding="utf-8"))
+    print(read_document(r["docx"]))
     print(f"明细：{r['xlsx']}\n{llm.usage_line()}")
     return 0
 
@@ -205,7 +206,7 @@ def cmd_weekly(a, cfg):
     notes = Path(a.notes).read_text(encoding="utf-8") if a.notes else sys.stdin.read()
     wdir = Path(cfg["_root"]) / "weekly"
     o = run_weekly(notes, cfg, llm, wdir, a.label)
-    print(o["markdown"])
+    print(o["text"])
     print(llm.usage_line())
     return 0
 

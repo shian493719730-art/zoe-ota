@@ -146,7 +146,7 @@ def _fmt(v):
     return f"{v:,.0f}" if abs(v) >= 100 else f"{v:g}"
 
 
-def render_markdown(out: dict) -> str:
+def render_text(out: dict) -> str:
     ev, res, dic = out["events"], out["result"], out["dictionary"]
     L = ["# 活动传播价值横向对比", f"生成时间：{datetime.now():%Y-%m-%d %H:%M}", ""]
     L += ["## 可比得分（只含所有活动都有数据的指标）", "", "| 活动 | " + " | ".join(n for _, n in GROUPS) + " | **可比总分** | 数据完整度 |", "|---|" + "---|" * (len(GROUPS) + 2)]
@@ -334,10 +334,10 @@ def export_all(out: dict, out_dir: Path) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    md = out_dir / f"compare_{stamp}.md"
-    md.write_text(render_markdown(out), encoding="utf-8")
+    from .word_export import write_document
+    word = write_document(out_dir / f"compare_{stamp}.docx", "跨展会价值对比报告", render_text(out))
     xp = write_xlsx(out, out_dir / f"compare_{stamp}.xlsx")
-    return {"md": md, "xlsx": xp}
+    return {"docx": word, "xlsx": xp}
 
 
 # ---------------------------------------------------------------- 从文档抽取指标草稿

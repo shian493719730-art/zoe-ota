@@ -104,6 +104,8 @@ def _resolve_candidate_bases() -> list[str]:
 
 def _fetch_remote_manifest(timeout: int = 8) -> tuple[str | None, dict | None, str]:
     last_err = "暂未发现线上更新源"
+    best_base, best_manifest = None, None
+    custom = os.getenv("ZOE_UPDATE_URL", "").strip().rstrip("/")
     for base in _resolve_candidate_bases():
         url = f"{base}/manifest.json"
         try:
@@ -111,15 +113,20 @@ def _fetch_remote_manifest(timeout: int = 8) -> tuple[str | None, dict | None, s
             if r.status_code == 200:
                 data = r.json()
                 if isinstance(data, dict) and "version" in data and "files" in data:
-                    return base, data, ""
+                    if custom and base == custom:
+                        return base, data, ""
+                    rank = (_parse_ver(data["version"]), int(data.get("build", 0)))
+                    previous = (_parse_ver(best_manifest["version"]), int(best_manifest.get("build", 0))) if best_manifest else None
+                    if previous is None or rank > previous:
+                        best_base, best_manifest = base, data
             elif r.status_code == 404:
                 last_err = "更新仓库尚未发布首个热更新包"
         except Exception as e:
             last_err = f"检查更新连接超时或受限: {e}"
-    return None, None, last_err
+    return (best_base, best_manifest, "") if best_manifest else (None, None, last_err)
 
 
-def check_for_update(root_dir: Path) -> dict:
+def check_for_update(root_dir: Path, *, _include_manifest: bool = False) -> dict:
     root = Path(root_dir)
     local_info = get_local_version(root)
     base, manifest, err = _fetch_remote_manifest()
@@ -148,7 +155,7 @@ def check_for_update(root_dir: Path) -> dict:
             changed.append(rel)
 
     has_update = is_newer and len(changed) > 0
-    return {
+    result = {
         "ok": True,
         "has_update": has_update,
         "base_url": base,
@@ -160,11 +167,14 @@ def check_for_update(root_dir: Path) -> dict:
         "changed_count": len(changed),
         "changed_files": changed,
     }
+    if _include_manifest:
+        result["_manifest"] = manifest
+    return result
 
 
 def apply_update(root_dir: Path) -> dict:
     root = Path(root_dir).resolve()
-    info = check_for_update(root)
+    info = check_for_update(root, _include_manifest=True)
     if not info.get("ok"):
         return {"ok": False, "message": info.get("message", "无法连接更新源")}
     if not info.get("has_update"):
@@ -177,9 +187,8 @@ def apply_update(root_dir: Path) -> dict:
         }
 
     base = info["base_url"]
-    _, manifest, err = _fetch_remote_manifest(timeout=10)
-    if not manifest:
-        return {"ok": False, "message": err or "拉取更新清单失败"}
+    # 清单与下载地址来自同一次检测，避免镜像缓存变化导致版本混用。
+    manifest = info["_manifest"]
 
     target_root = root if _is_dir_writable(root) else get_live_patch_dir()
     target_root.mkdir(parents=True, exist_ok=True)

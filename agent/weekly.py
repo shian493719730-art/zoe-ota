@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import prompts
 from .llm import LLM
+from .word_export import write_document
 
 STATUS_CN = {"done": "已闭环", "in_progress": "进行中", "blocked": "受阻", "new": "新启动"}
 
@@ -76,7 +77,7 @@ def run_weekly(notes: str, cfg: dict, llm: LLM, wdir: Path, label: str | None = 
             raise
         # 若模型输入过长或未严格按 JSON 返回，优雅降级为直接输出高管级结构化周报 Markdown
         md_sys = (
-            "你是欧洲市场部资深运营总监级周报润色与闭环助理。请直接输出一份结构清晰、结论先行的 Markdown 周报：\n"
+            "你是欧洲市场部资深运营总监级周报润色与闭环助理。请直接输出一份结构清晰、结论先行的周报正文：\n"
             "1. 【风险卡点与需决策事项】前置置顶；\n"
             "2. 【本周核心成果与交付进展】逐条按「事项 / 核心进展 / 闭环凭证或待补项 / 下一步行动」专业润色；\n"
             "3. 严禁虚构数字或人名，忠于原文，去除空话套话。"
@@ -85,8 +86,8 @@ def run_weekly(notes: str, cfg: dict, llm: LLM, wdir: Path, label: str | None = 
         md = llm.chat(md_sys, md_user, max_tokens=6000)
         wdir.mkdir(parents=True, exist_ok=True)
         safe = label.replace("/", "-")
-        (wdir / f"weekly_{safe}.md").write_text(md, encoding="utf-8")
-        return {"label": label, "summary": {}, "items": [], "carry": [], "asks": [], "conflicts": [], "markdown": md}
+        word = write_document(wdir / f"weekly_{safe}.docx", f"闭环周报 {label}", md)
+        return {"label": label, "summary": {}, "items": [], "carry": [], "asks": [], "conflicts": [], "text": md, "docx": word}
 
     by_id = {i["id"]: i for i in state["items"]}
     touched = set()
@@ -128,8 +129,8 @@ def run_weekly(notes: str, cfg: dict, llm: LLM, wdir: Path, label: str | None = 
            "asks": list(dict.fromkeys(asks)), "conflicts": conflicts}
     md = render_weekly(out)
     safe = label.replace("/", "-")
-    (wdir / f"weekly_{safe}.md").write_text(md, encoding="utf-8")
-    out["markdown"] = md
+    out["docx"] = write_document(wdir / f"weekly_{safe}.docx", f"闭环周报 {label}", md)
+    out["text"] = md
     return out
 
 

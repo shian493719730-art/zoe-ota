@@ -41,6 +41,8 @@ from agent.file_parser import parse_uploaded_file
 from agent import weekly, monitor, report, compare, customers
 from agent.event_updater import get_events_catalog, add_custom_event
 from agent.conversational_editor import is_edit_or_supplement_request, apply_conversational_edit
+from agent.event_matching import match_event, canonical_event_query
+from agent.word_export import write_document, read_document, open_document
 from agent.skills.de_ai_tone import DE_AI_RULES, sanitize_ai_cliches
 
 DATA_DIR = Path.home() / ".agibot"
@@ -63,6 +65,8 @@ def _seed_workspace(code_root: Path, data_root: Path) -> None:
         if not src_dir.exists():
             continue
         for item in src_dir.rglob("*"):
+            if item.is_file() and item.suffix.lower() in (".md", ".markdown"):
+                continue
             rel = item.relative_to(src_dir)
             target = dst_dir / rel
             if item.is_dir():
@@ -79,10 +83,26 @@ def _seed_workspace(code_root: Path, data_root: Path) -> None:
 
 _seed_workspace(ROOT, DATA_ROOT)
 
+def _supported_session_files(sessions):
+    for session in sessions:
+        for message in session.get("messages", []):
+            for key in ("files", "output_files", "input_files"):
+                entries = []
+                for item in message.get(key, []):
+                    path = Path(item.get("path", ""))
+                    if path.suffix.lower() in (".md", ".markdown"):
+                        replacement = next((path.with_suffix(ext) for ext in (".docx", ".xlsx", ".pdf") if path.with_suffix(ext).is_file()), None)
+                        entry = classify_file(replacement) if replacement else None
+                        if entry: entries.append(entry)
+                    else: entries.append(item)
+                if key in message: message[key] = entries
+    return sessions
+
+
 def load_sessions() -> list[dict]:
     if SESSIONS_FILE.exists():
         try:
-            return json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+            return _supported_session_files(json.loads(SESSIONS_FILE.read_text(encoding="utf-8")))
         except Exception:
             pass
     for old in [ROOT / "history" / "sessions.json", Path("/Users/mima0000/Desktop/zoe/event-agent/history/sessions.json")]:
@@ -90,7 +110,7 @@ def load_sessions() -> list[dict]:
             try:
                 data = json.loads(old.read_text(encoding="utf-8"))
                 save_sessions(data)
-                return data
+                return _supported_session_files(data)
             except Exception:
                 pass
     return []
@@ -153,26 +173,8 @@ def detect_event_and_task(msg: str, chosen_event: str | None = None) -> tuple[st
     ev_map["general"] = "通用市场商业任务"
 
     # 优先检测用户消息中是否明确提及了特定展会（如 "是berlin那个", "看下CES的", "IFA展会"）
-    import re as _re
-    explicit_msg_event = None
-    for e in catalog_events:
-        short = e["short"]
-        kws = [short.lower(), e["name"].lower()] + [k.lower() for k in e.get("keywords", [])] + [k.lower() for k in e.get("keywords_cn", [])]
-        # 提取自定义活动名中的关键识别词（如 "AGIBOT | UNIDO" -> "unido"）
-        for tok in _re.split(r"[\s|｜/()（）\-—_]+", e["name"].lower()):
-            if len(tok) >= 3 and tok not in ("agibot", "event", "summit", "expo", "2026", "2027"):
-                kws.append(tok)
-        # 特别支持常见缩写与口语简称
-        if "ifa" in short:
-            kws += ["berlin", "柏林", "ifa"]
-        elif "ces" in short:
-            kws += ["ces", "拉斯维加斯"]
-        elif "websummit" in short:
-            kws += ["websummit", "web summit", "里斯本"]
-
-        if any(k in m for k in kws if k):
-            explicit_msg_event = short
-            break
+    explicit = match_event(msg, catalog_events)
+    explicit_msg_event = explicit["short"] if explicit else None
 
     event = explicit_msg_event or (chosen_event if (chosen_event and chosen_event not in ("auto", "", "undefined")) else None)
     if not event:
@@ -199,16 +201,18 @@ def classify_file(path: Path, tag: str = "") -> dict | None:
     p = Path(path)
     name = p.name
     lower_name = name.lower()
-    p_str = str(p).lower()
+    p_str = p.as_posix().lower()
     ext = p.suffix.lower()
 
     # 业务层彻底过滤中间数据与元数据文件，不给管理层展示冰冷的 JSON
-    if ext in (".json", ".tmp", ".cache") or lower_name.startswith((".git", ".ds_store")):
+    if ext in (".json", ".tmp", ".cache", ".md", ".markdown") or lower_name.startswith((".git", ".ds_store")):
         return None
 
     # 1. 判定方向：输入材料 (input) vs 输出交付物 (output)
     is_input = False
-    if "upload" in p_str or "/docs/" in p_str or "manual_metrics" in p_str or name in ("metrics.yaml", "notes.md", "notes.txt"):
+    if "/outputs/" in p_str:
+        is_input = False
+    elif "upload" in p_str or "/docs/" in p_str or "manual_metrics" in p_str or name in ("metrics.yaml", "notes.md", "notes.txt"):
         is_input = True
     elif ext in (".pdf", ".docx", ".doc", ".yaml", ".yml") and not lower_name.startswith(("周报_", "report_", "compare_", "monitor_", "竞品")):
         is_input = True
@@ -256,19 +260,19 @@ def classify_file(path: Path, tag: str = "") -> dict | None:
     # 4. 生成专业、人类易读的高级业务标题名 (Human-Readable Business Deliverable Title)
     if ext == ".pptx":
         title = "16:9 展会商业复盘与战略决策 PPT"
-    elif "report" in lower_name and ext == ".md":
+    elif "report" in lower_name and ext == ".docx":
         title = "四段式高管复盘深度分析报告 (基本盘/高光/卡点/动作)"
     elif any(k in lower_name for k in ("competitor", "竞品")):
         title = "中国机器人同行参展机型与实证全景矩阵"
-    elif "monitor" in lower_name and ext == ".md":
+    elif "monitor" in lower_name and ext == ".docx":
         title = "全网媒体声量与海外主流权威评述监测报告"
     elif "leads" in lower_name and ext in (".xlsx", ".xls"):
         title = "展会海外买家 10 类画像分层与高意向跟进表 (已物理脱敏)"
-    elif "leads" in lower_name and ext == ".md":
+    elif "leads" in lower_name and ext == ".docx":
         title = "买家画像与高意向客户跟进策略总结报告"
     elif "compare" in lower_name and ext in (".xlsx", ".xls"):
         title = "跨展会多维对数 ROI 横向对比表 (含动态可调公式)"
-    elif "compare" in lower_name and ext == ".md":
+    elif "compare" in lower_name and ext == ".docx":
         title = "跨展会商业投资回报与媒体性价比综合分析报告"
     elif "周报" in lower_name:
         sub = p.stem.replace("周报_", "")
@@ -373,7 +377,7 @@ def load_vault(event_short: str | None = None) -> dict:
     for p in [DATA_ROOT, ROOT]:
         if p.exists():
             for f in p.glob("*"):
-                if f.is_file() and f.suffix.lower() in (".pdf", ".docx", ".xlsx", ".md") and not f.name.startswith("."):
+                if f.is_file() and f.suffix.lower() in (".pdf", ".docx", ".xlsx") and not f.name.startswith("."):
                     if any(kw in f.name for kw in ("AGIBOT", "Web Summit", "Weekly", "周报", "总结")):
                         scanned_paths.add(f.resolve())
 
@@ -492,7 +496,9 @@ def should_search_web(query: str) -> bool:
         "有哪些", "推荐", "供应商", "协会", "官网", "地址", "参会", "展会", "政策", "标准",
         "unido", "bett", "vivatech", "ifa", "mwc", "ces", "hannover", "？", "?"
     ]
-    return any(w in q for w in search_triggers)
+    from agent.event_matching import matches_alias
+    events = get_events_catalog(root_dir=DATA_ROOT).get("events", [])
+    return bool(match_event(q, events)) or any(matches_alias(q, w) if w.isascii() and w.isalpha() else w in q for w in search_triggers)
 
 
 class AgentDispatcher:
@@ -520,16 +526,20 @@ class AgentDispatcher:
     ) -> dict:
         """通用 Opus + 实时外网检索回答引擎（同时承担超出预设模板或子流程异常时的兜底救援）。"""
         web_context = ""
+        search_status, hits, search_error = "not_requested", [], ""
         search_q = (msg_clean or combined_text[:120]).strip()
         if web_search_enabled and search_q and should_search_web(msg_clean or combined_text):
             try:
                 searcher = Searcher(self.cfg, llm)
+                search_q = canonical_event_query(search_q, get_events_catalog(root_dir=DATA_ROOT).get("events", []))
                 hits = searcher.search(search_q[:160], max_results=4)
+                search_status = "success" if hits else "empty"
                 if hits:
                     web_context = "\n\n【实时外网联网检索结果参考】：\n" + "\n".join([
                         f"- [{h.title}]({h.url}): {h.snippet}" for h in hits
                     ])
             except Exception as err:
+                search_status, search_error = "failed", "本次联网检索失败，请检查网络或搜索源后重试。"
                 logger.info(f"联网检索跳过: {err}")
 
         sys_prompt = f"""你是 Zoe 欧洲市场部的活动复盘与商业智能决策总监级助理。
@@ -558,8 +568,19 @@ class AgentDispatcher:
                 history_block += f"- {role}: {c_snip}\n"
 
         user_prompt = f"【用户最新指令与材料】：\n{combined_text}\n{history_block}{web_context}"
-        ans = llm.chat(sys_prompt, user_prompt)
+        model_status = "success"
+        try:
+            ans = llm.chat(sys_prompt, user_prompt)
+        except LLMError:
+            if not hits:
+                raise
+            model_status = "unavailable"
+            ans = "已返回本次实际检索来源。模型接口当前不可用，尚未生成归纳结论；请检查模型连接设置后重试。"
         ans = sanitize_ai_cliches(ans)
+        if hits:
+            ans += "\n\n### 本次实际检索来源\n" + "\n".join(f"- [{h.title}]({h.url})" for h in hits)
+        elif search_status in ("failed", "empty"):
+            ans = (search_error or "本次检索未返回结果，不能据此判断没有相关内容。") + "\n\n" + ans
 
         suggestions = [
             f"查看 {ev_label} 商业复盘报告与 PPT",
@@ -568,6 +589,8 @@ class AgentDispatcher:
         ]
         return {
             "text": ans,
+            "search": {"status": search_status, "query": search_q, "sources": [h.to_dict() for h in hits]},
+            "model_status": model_status,
             "files": uploaded_vault_entries,
             "input_files": uploaded_vault_entries,
             "output_files": [],
@@ -676,20 +699,20 @@ class AgentDispatcher:
         if action == "weekly" or is_weekly_input(combined_text):
             try:
                 res = weekly.run_weekly(combined_text, self.cfg, llm, DATA_ROOT / "weekly")
-                md_path = DATA_ROOT / "outputs" / f"周报_{weekly.default_week_label()}.md"
+                md_path = DATA_ROOT / "outputs" / f"周报_{weekly.default_week_label()}.docx"
                 md_path.parent.mkdir(exist_ok=True)
-                md_path.write_text(res["markdown"], encoding="utf-8")
+                write_document(md_path, "事项闭环周报", res["text"])
                 v_entry = record_vault_file(md_path, tag="闭环周报")
                 all_files = uploaded_vault_entries + [v_entry]
 
                 # 提取追问与建议
                 suggestions = [
                     "为未闭环事项补齐验收凭证或单号",
-                    "在本地 Markdown 中打开周报全文",
+                    "在本地 Word 中打开周报全文",
                     "把维也纳/BETT 下一步行动加入催办日程"
                 ]
                 return {
-                    "text": res["markdown"],
+                    "text": res["text"],
                     "items": res.get("items", []),
                     "asks": res.get("asks", []),
                     "files": all_files,
@@ -715,7 +738,7 @@ class AgentDispatcher:
                 searcher = Searcher(self.cfg, llm)
                 fetcher = Fetcher(self.cfg)
                 r = monitor.run_monitor(ev_dir, self.cfg, llm, searcher, fetcher, max_queries=16, max_articles=20)
-                md_path = ev_dir / "outputs" / "monitor_latest.md"
+                md_path = ev_dir / "outputs" / "monitor_latest.docx"
                 v_entry = record_vault_file(md_path, tag="全网监测报告")
                 all_files = uploaded_vault_entries + [v_entry]
 
@@ -724,18 +747,23 @@ class AgentDispatcher:
                 unfound = [w for w in watchlist if w.get("status") != "hit" and not w.get("hits")]
                 found = [w for w in watchlist if w.get("status") == "hit" or w.get("hits")]
 
-                summary = f"### {r['event']['name']} 全网媒体监测已完成\n\n"
+                incomplete = any(q.get("status") != "success" for q in r.get("queries", []))
+                summary = f"### {r['event']['name']} 媒体监测{'部分完成，检索待重试' if incomplete else '结果'}\n\n"
                 summary += f"- **总计检索并确认相关报道**：`{s['articles_total']}` 篇（海外 `{s['articles_overseas']}` 篇 / 国内 `{s['articles_domestic']}` 篇）\n"
                 summary += f"- **覆盖国家**：`{s['countries_count']}` 个国家\n"
                 summary += f"- **目标重点媒体检索命中**：`{len(found)} / {len(watchlist)}` 家\n\n"
 
                 # 按照用户高管工作汇报最高准则：【待核实与未检出排查必须前置置顶，暴露问题与公关补救】
                 if unfound:
-                    summary += "#### 待核实与未检出排查清单（需人工排查 / 欧洲 PR 补发）\n"
+                    summary += "#### 检索与核实状态\n"
                     for w in unfound:
-                        summary += f"- **{w['name']}**：未自动检出公开报道（推测原因：外媒采用别名/付费墙后发布/本地语种检索差异；**建议公关动作**：欧洲 PR 团队定向致信记者索要专访链接或确认通稿发布档期）\n"
+                        summary += f"- **{w['name']}**：{monitor.render_watch_status(w)}；不能据此判断没有报道或需要补发。\n"
                     summary += "\n"
 
+                if r.get("notes"):
+                    summary += "#### 运行记录\n" + "\n".join(f"- {n}" for n in r["notes"]) + "\n\n"
+                if r["articles"]:
+                    summary += "#### 已确认相关报道及来源\n" + "\n".join(f"- **{a['outlet']}**：[{a['title'] or a['url']}]({a['url']})" for a in r["articles"]) + "\n\n"
                 # 战果与已确认报道后置展开
                 critiques = [a for a in r["articles"] if a.get("editorial_critique") or a.get("short_quote")]
                 if critiques:
@@ -775,29 +803,31 @@ class AgentDispatcher:
         elif action == "report" or ("报告" in msg_clean or "ppt" in lower_msg or "幻灯片" in msg_clean or "四段式" in msg_clean):
             try:
                 sections = report.build_sections(ev_dir, self.cfg, llm)
-                files_out = report.render_all(ev_dir, self.cfg, sections)
-                v1 = record_vault_file(files_out["pptx"], tag="16:9商务PPT")
-                v2 = record_vault_file(files_out["md"], tag="四段式完整报告")
-                all_files = uploaded_vault_entries + [v1, v2]
+                wants_ppt = any(k in lower_msg for k in ("ppt", "幻灯片", "演示文稿"))
+                files_out = report.render_all(ev_dir, self.cfg, sections, include_pptx=wants_ppt)
+                output_entries = [record_vault_file(files_out["docx"], tag="Word复盘报告")]
+                if "pptx" in files_out:
+                    output_entries.append(record_vault_file(files_out["pptx"], tag="16:9商务PPT"))
+                all_files = uploaded_vault_entries + output_entries
 
                 gaps_count = len(sections.get("data_gaps", []))
                 text = f"### {ev_dir.name} 高管决策与战略复盘报告已编译生成\n\n"
-                text += f"- **01 基本情况与核心量化战果**：{sections.get('basic',{}).get('headline','科技峰会首秀')}\n"
+                text += f"- **01 基本情况与核心量化战果**：{sections.get('basic',{}).get('headline','本次材料未提供摘要')}\n"
                 text += f"- **02 待核实与未检出排查（前置暴露）**：优先暴露 {gaps_count} 项待补齐数据凭证与未检出重点媒体排查清单，便于管理层迅速决策\n"
-                text += f"- **03 权威外媒深度评述与现场高光**：收录 Forbes、路透社原声引语及 9 台 A3 群舞现场特写\n"
+                text += "- **03 媒体评述与现场资料**：仅采用本次监测及上传材料中的证据。\n"
                 text += f"- **04 战略复盘与高管决策闭环**：按 Minto 金字塔原理输出绑定完成标准 (Done Criteria) 的下一步推演\n\n"
-                text += f"已编译生成 **16:9 商务演示级 PPT (Failures Front-loaded 结构)** 及完整 Markdown 文档，点击下方卡片可在本地 PowerPoint/Word 中直接打开！"
+                text += "已生成 **Word 文档（.docx）**，可在本地文档软件中打开。" + ("另已按要求生成 PPT。" if wants_ppt else "")
 
                 suggestions = [
-                    "在本地 PowerPoint 中直接打开幻灯片",
-                    "在访达 (Finder) 中显示 PPT 演示文稿",
+                    "在本地 Word 中打开复盘报告",
+                    "在访达 (Finder) 中显示 Word 报告",
                     "查看复盘第 2 部分需人工核对的未检出项"
                 ]
                 return {
                     "text": text,
                     "files": all_files,
                     "input_files": uploaded_vault_entries,
-                    "output_files": [v1, v2],
+                    "output_files": output_entries,
                     "event": event_short,
                     "event_label": ev_label,
                     "task_type": "report",
@@ -818,8 +848,8 @@ class AgentDispatcher:
                 out = compare.run_compare(DATA_ROOT / "events", self.cfg, llm, ["websummit2026", "ifa2026"], narrate=True)
                 exp = compare.export_all(out, DATA_ROOT / "outputs")
                 v1 = record_vault_file(exp["xlsx"], tag="动态公式Excel对比表")
-                v2 = record_vault_file(exp["md"], tag="横向对比结论")
-                all_files = uploaded_vault_entries + [v1, v2]
+                v2 = record_vault_file(exp["docx"], tag="Word横向对比结论")
+                all_files = uploaded_vault_entries + [v2, v1]
 
                 text = f"### 活动传播与商业价值横向对比（对数归一化公平评估）\n\n"
                 text += f"**核心结论**：{out.get('narrative', '对比分析已完成')}\n\n"
@@ -837,7 +867,7 @@ class AgentDispatcher:
                     "events": out["events"],
                     "files": all_files,
                     "input_files": uploaded_vault_entries,
-                    "output_files": [v1, v2],
+                    "output_files": [v2, v1],
                     "event": event_short,
                     "event_label": ev_label,
                     "task_type": "compare",
@@ -858,14 +888,14 @@ class AgentDispatcher:
                 searcher = Searcher(self.cfg, llm)
                 fe = Fetcher(self.cfg)
                 res = customers.scan_competitors(ev_dir, self.cfg, llm, searcher, fe)
-                out_p = DATA_ROOT / "outputs" / f"竞品矩阵_{ev_dir.name}.md"
-                md_content = customers.competitor_matrix_md([res])
-                out_p.write_text(md_content, encoding="utf-8")
+                out_p = DATA_ROOT / "outputs" / f"竞品矩阵_{ev_dir.name}.docx"
+                md_content = customers.competitor_matrix_text([res])
+                write_document(out_p, "机器人同行参展矩阵", md_content)
                 v_entry = record_vault_file(out_p, tag="同行参展矩阵")
                 all_files = uploaded_vault_entries + [v_entry]
 
                 suggestions = [
-                    "在本地 Markdown 中打开完整竞品矩阵",
+                    "在本地 Word 中打开完整竞品矩阵",
                     "深入检索宇树与逐际在欧洲参展的最新动态",
                     "提炼 A3/X2 对比竞品的差异化优势"
                 ]
@@ -956,14 +986,14 @@ class AgentDispatcher:
                     res = customers.classify_leads(ev_dir, self.cfg, llm, leads_file=leads_file)
 
                 v1 = record_vault_file(res["xlsx"], tag="客户线索画像与分层表")
-                v2 = record_vault_file(res["md"], tag="客户线索分层总结")
+                v2 = record_vault_file(res["docx"], tag="Word客户线索分层总结")
                 all_files = uploaded_vault_entries + [v1, v2]
                 text = f"### {ev_label} 客户线索智能画像分层已完成\n\n"
                 text += f"- **已清洗线索数**：`{res['count']}` 条（本地脱敏，姓名/邮箱/电话已物理抹除后安全分析）\n"
                 text += f"- **高意向买家**：`{res.get('high_count', 0)}` 家（明确提出试用/采购时间表/报价需求）\n"
-                text += f"- **已生成交付成果**：已自动导出标准 10 类画像分层 Excel 与总结 Markdown，可在本地直接打开查看。\n\n"
-                if res.get("md") and Path(res["md"]).exists():
-                    text += Path(res["md"]).read_text(encoding="utf-8")
+                text += f"- **已生成交付成果**：已自动导出标准 10 类画像分层 Excel 与总结 Word 文档，可在本地直接打开查看。\n\n"
+                if res.get("docx") and Path(res["docx"]).exists():
+                    text += read_document(res["docx"])
 
                 suggestions = [
                     "在本地 Excel 中打开高意向客户名单",
@@ -1036,16 +1066,10 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json(res)
 
             elif self.path == "/api/open_file":
-                import subprocess
                 filepath = data.get("path", "")
-                if filepath and os.path.exists(filepath):
-                    if sys.platform == "darwin":
-                        subprocess.Popen(["open", str(filepath)])
-                    elif sys.platform == "win32":
-                        os.startfile(filepath)
-                    self._send_json({"ok": True, "message": "已在系统原生应用中打开"})
-                else:
-                    self._send_json({"ok": False, "message": "文件不存在"})
+                target = Path(filepath) if filepath else Path("")
+                if not target.is_absolute(): target = DATA_ROOT / target
+                self._send_json(open_document(target))
 
             elif self.path == "/api/reveal_file":
                 import subprocess
@@ -1086,19 +1110,19 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
                     ev_dir = DATA_ROOT / "events" / ev / "outputs"
                     if ev_dir.exists():
                         for f in ev_dir.iterdir():
-                            if f.is_file() and not f.name.startswith(".") and not f.name.endswith(".zip"):
+                            if f.is_file() and f.suffix.lower() not in (".md", ".markdown") and not f.name.startswith(".") and not f.name.endswith(".zip"):
                                 zf.write(f, arcname=f"{ev}/{f.name}")
                                 files_packed.append(f.name)
                     docs_dir = DATA_ROOT / "events" / ev / "docs"
                     if docs_dir.exists() and not files_packed:
                         for f in docs_dir.iterdir():
-                            if f.is_file() and not f.name.startswith("."):
+                            if f.is_file() and f.suffix.lower() not in (".md", ".markdown") and not f.name.startswith("."):
                                 zf.write(f, arcname=f"{ev}/inputs/{f.name}")
                                 files_packed.append(f.name)
                     gen_dir = DATA_ROOT / "outputs"
                     if gen_dir.exists():
                         for f in gen_dir.iterdir():
-                            if f.is_file() and not f.name.startswith(".") and not f.name.endswith(".zip"):
+                            if f.is_file() and f.suffix.lower() not in (".md", ".markdown") and not f.name.startswith(".") and not f.name.endswith(".zip"):
                                 if ev in f.name or "compare" in f.name or "周报" in f.name:
                                     zf.write(f, arcname=f"global/{f.name}")
                                     files_packed.append(f.name)
@@ -1257,6 +1281,9 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
             if not target_path.exists() or not target_path.is_file():
                 self.send_error(404, "File not found")
                 return
+            if target_path.suffix.lower() in (".md", ".markdown"):
+                self.send_error(415, "Please regenerate as Word document")
+                return
 
             filename = target_path.name
             file_size = target_path.stat().st_size
@@ -1267,7 +1294,7 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
                 ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 ".pdf": "application/pdf",
-                ".md": "text/markdown; charset=utf-8",
+
                 ".txt": "text/plain; charset=utf-8",
                 ".json": "application/json",
                 ".zip": "application/zip",
@@ -1300,12 +1327,12 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
                 ev_dir = DATA_ROOT / "events" / ev / "outputs"
                 if ev_dir.exists():
                     for f in ev_dir.iterdir():
-                        if f.is_file() and not f.name.startswith("."):
+                        if f.is_file() and f.suffix.lower() not in (".md", ".markdown") and not f.name.startswith("."):
                             zf.write(f, arcname=f"events/{ev}/{f.name}")
                 gen_dir = DATA_ROOT / "outputs"
                 if gen_dir.exists():
                     for f in gen_dir.iterdir():
-                        if f.is_file() and not f.name.startswith("."):
+                        if f.is_file() and f.suffix.lower() not in (".md", ".markdown") and not f.name.startswith("."):
                             zf.write(f, arcname=f"outputs/{f.name}")
 
             val = zip_buf.getvalue()

@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <!-- Tailwind CSS (本地离线版，秒开无外网依赖) -->
   <script src="/vendor/tailwindcss.js"></script>
-  <!-- Marked Markdown Parser (本地离线版) -->
+  <!-- Marked Word Parser (本地离线版) -->
   <script src="/vendor/marked.min.js"></script>
   <script>
     tailwind.config = {
@@ -91,7 +91,7 @@
     .dark ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); }
     ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, 0.25); }
 
-    /* Markdown 办公排版规范 */
+    /* Word 办公排版规范 */
     .markdown-body { font-size: 0.92rem; line-height: 1.7; color: #18181B; }
     .dark .markdown-body { color: #F4F4F5; }
     .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
@@ -218,7 +218,7 @@
       </div>
 
       <!-- 收成一个精简入口的完整资产库按钮 -->
-      <button onclick="openVaultModal()" class="w-full py-1.5 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold flex items-center justify-between transition group text-left shadow-2xs" title="点击查看本工作区已生成的全部 PPT、Excel、Markdown 与原始输入附件">
+      <button onclick="openVaultModal()" class="w-full py-1.5 px-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-xs font-semibold flex items-center justify-between transition group text-left shadow-2xs" title="点击查看本工作区已生成的全部 PPT、Excel、Word 与原始输入附件">
         <div class="flex items-center space-x-2">
           <div class="w-5 h-5 rounded-lg bg-white dark:bg-zinc-700 flex items-center justify-center text-zinc-700 dark:text-zinc-200">
             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg>
@@ -276,7 +276,7 @@
           </button>
 
           <!-- 打包全部交付物按钮 (带清晰说明与高响应) -->
-          <button onclick="downloadAllOutputs()" class="px-3.5 py-2 rounded-full bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold flex items-center space-x-1.5 transition active:scale-95 shadow-sm" title="一键将本展会所有 PPT、Excel、Markdown 复盘成果打包为 ZIP 并自动在访达中高亮定位">
+          <button onclick="downloadAllOutputs()" class="px-3.5 py-2 rounded-full bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 text-xs font-semibold flex items-center space-x-1.5 transition active:scale-95 shadow-sm" title="一键将本展会所有 PPT、Excel、Word 复盘成果打包为 ZIP 并自动在访达中高亮定位">
             <svg class="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
             <span>打包交付物 (ZIP)</span>
           </button>
@@ -434,7 +434,7 @@
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"></path></svg>
               </div>
               <div>
-                <div class="font-extrabold text-xs text-zinc-900 dark:text-white group-hover:text-black transition">16:9 展会商业复盘 PPT</div>
+                <div class="font-extrabold text-xs text-zinc-900 dark:text-white group-hover:text-black transition">Word 展会复盘报告</div>
                 <div class="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed mt-0.5">四段式高管复盘报告与本地直接打开演示幻灯片。</div>
               </div>
             </button>
@@ -489,7 +489,7 @@
               <button id="btn-quick-monitor" data-action="monitor" onclick="setPromptPrefix('monitor')" class="quick-action-btn px-2.5 py-1 rounded-full bg-white/90 dark:bg-zinc-800/90 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition whitespace-nowrap text-[11px] font-medium" title="全网媒体监测：检索 Forbes、路透社等权威报道">
                 全网监测
               </button>
-              <button id="btn-quick-report" data-action="report" onclick="setPromptPrefix('report')" class="quick-action-btn px-2.5 py-1 rounded-full bg-white/90 dark:bg-zinc-800/90 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition whitespace-nowrap text-[11px] font-medium" title="商业复盘与 PPT：生成 16:9 商务演示幻灯片并在本地打开">
+              <button id="btn-quick-report" data-action="report" onclick="setPromptPrefix('report')" class="quick-action-btn px-2.5 py-1 rounded-full bg-white/90 dark:bg-zinc-800/90 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition whitespace-nowrap text-[11px] font-medium" title="商业复盘：默认生成 Word 文档并在本地打开">
                 商业复盘
               </button>
               <button id="btn-quick-compare" data-action="compare" onclick="setPromptPrefix('compare')" class="quick-action-btn px-2.5 py-1 rounded-full bg-white/90 dark:bg-zinc-800/90 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition whitespace-nowrap text-[11px] font-medium" title="跨展会对比：对数归一化公平对比投资回报">
@@ -864,7 +864,7 @@
             <span class="font-bold text-zinc-900 dark:text-white text-xs">一键打包全部成果并访达定位</span>
           </div>
           <p class="text-[11px] text-zinc-500 dark:text-zinc-400">
-            点击顶部的【打包交付物 (ZIP)】按钮，系统自动将当前展会的所有 PPT、Excel 与 Markdown 成果打包，并自动在 macOS 访达 (Finder) 中高亮定位。
+            点击顶部的【打包交付物 (ZIP)】按钮，系统自动将当前展会的所有 PPT、Excel 与 Word 成果打包，并自动在 macOS 访达 (Finder) 中高亮定位。
           </p>
         </div>
 
@@ -1128,12 +1128,17 @@
     // ---------- 文件原生调用与高可靠打包 (Package & Open) ----------
     async function openFile(path) {
       if (!path) return;
-      await fetch('/api/open_file', {
+      try {
+      const response = await fetch('/api/open_file', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: path })
       });
-      showToast('已在系统原生软件中打开');
+      const result = await response.json();
+      showToast(result.message || (result.ok ? '已交给系统打开' : '打开失败，请下载后重试'));
+      } catch (error) {
+        showToast('打开文件失败，请检查连接后重试');
+      }
     }
 
     function downloadFile(path) {
@@ -1280,7 +1285,7 @@
         else if (matchedEv.short.includes('ifa')) evShortName = 'IFA Berlin';
         else if (matchedEv.short.includes('ces')) evShortName = 'CES';
         else if (matchedEv.short.includes('mwc')) evShortName = 'MWC';
-        else evShortName = matchedEv.name.split(' ')[0];
+        else evShortName = matchedEv.name.replace(/\s+\d{4}\b/g, '');
       }
       if (heading) heading.textContent = `${evShortName} 会话`;
 
@@ -1336,7 +1341,7 @@
     function createSessionForEvent(eventShort, doSave = true, customTitle = null) {
       const id = "session_" + Date.now();
       const matched = eventsCatalog.find(e => e.short === eventShort);
-      const evName = matched ? matched.name.split(' ')[0] : '工作区';
+      const evName = matched ? matched.name.replace(/\s+\d{4}\b/g, '') : '工作区';
       const title = customTitle || `${evName} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
       const newS = {
         id: id,
@@ -1586,7 +1591,7 @@
       const cleanOutputs = outputs.filter(f => {
         const ext = (f.ext || '').toLowerCase();
         const name = (f.name || '').toLowerCase();
-        return !['.json', '.tmp', '.cache'].includes(ext) && !name.endsWith('.json');
+        return !['.json', '.tmp', '.cache', '.md', '.markdown'].includes(ext) && !name.endsWith('.json');
       });
 
       if (cleanOutputs.length === 0) {
@@ -1905,7 +1910,7 @@
       const actionPlaceholders = {
         'weekly': '已选择【事项周报】：输入现场零散手记或直接回车，按 5 要素责任人闭环法生成周报...',
         'monitor': '已选择【全网监测】：输入想定向追踪的媒体/议题（可选），直接回车启动外网报道与未检出排查...',
-        'report': '已选择【商业复盘】：输入额外指导要求（可选），直接回车生成四段式报告并编译 16:9 PPT...',
+        'report': '已选择【商业复盘】：输入额外指导要求（可选），直接回车生成四段式 Word 报告...',
         'compare': '已选择【展会对比】：输入对比维度（可选），回车生成对数归一化公平 ROI 对比表与报告...',
         'competitors': '已选择【同行排查】：输入关注的机器人友商（宇树/逐际等），回车全面核验参展机型与实证...',
         'leads': '已选择【买家分层】：粘贴现场名片手记、拖入表格，或直接回车使用标杆买家数据体验分层...'

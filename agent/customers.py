@@ -124,11 +124,11 @@ def scan_competitors(event_dir: Path, cfg: dict, llm: LLM, searcher: Searcher, f
     return out
 
 
-def competitor_matrix_md(results: list[dict]) -> str:
+def competitor_matrix_text(results: list[dict]) -> str:
     """中国同行及全球竞品参展机型与证据矩阵（Markdown）。"""
     ev_names = " & ".join(r["event"] for r in results)
     L = [
-        f"# 🤖 机器人同行参展机型与参展证据调研矩阵",
+        f"# 机器人同行与竞品参展矩阵：机型和参展证据",
         f"> **目标展会**：{ev_names}　|　**调研范围**：中国具身智能同行 (宇树/逐际/星动纪元等) 及全球头部竞品",
         "> 💡 **证据评级原则**：`✅ 明确参展`（有官方展位或现场报道证据）｜`◐ 可能参展`（有间接动态或合作伙伴展出）｜`— 未公开检索到`（公网未检索到有效出处）。",
         "",
@@ -291,9 +291,10 @@ def segment_leads(event_dir: Path, leads_file: Path, cfg: dict, llm: LLM, log=pr
     od = event_dir / "outputs"
     od.mkdir(exist_ok=True)
     xlsx = _write_leads_xlsx(header, rows, out_rows, od / "leads_segmented.xlsx")
-    md = _leads_md(stats, event_dir.name)
-    (od / "leads_summary.md").write_text(md, encoding="utf-8")
-    return {"stats": stats, "xlsx": xlsx, "md": od / "leads_summary.md", "rows": out_rows}
+    md = _leads_text(stats, event_dir.name)
+    from .word_export import write_document
+    word = write_document(od / "leads_summary.docx", "客户线索分层总结", md)
+    return {"stats": stats, "xlsx": xlsx, "docx": word, "rows": out_rows}
 
 
 def _lead_stats(out_rows, leads) -> dict:
@@ -308,7 +309,7 @@ def _lead_stats(out_rows, leads) -> dict:
             "unknown_share": intent.get("unknown", 0) / total if total else 0}
 
 
-def _leads_md(st: dict, name: str) -> str:
+def _leads_text(st: dict, name: str) -> str:
     L = [f"# 线索人群分层｜{name}", f"线索总数：{st['total']}　高意向 {st['intent'].get('high', 0)} / 中 {st['intent'].get('medium', 0)} / 低 {st['intent'].get('low', 0)} / 信息不足 {st['intent'].get('unknown', 0)}", ""]
     L += ["| 人群 | 合计 | 高意向 | 中 | 低 | 信息不足 |", "|---|---|---|---|---|---|"]
     for seg, n in sorted(st["segments"].items(), key=lambda x: -x[1]):
@@ -358,7 +359,7 @@ def classify_leads(event_dir: Path, cfg: dict, llm: LLM, leads_file: Path | None
         od = event_dir / "outputs"
         od.mkdir(exist_ok=True)
         demo_xlsx = od / "leads_segmented_template.xlsx"
-        demo_md = od / "leads_summary.md"
+        demo_md = od / "leads_summary.docx"
         header = ["公司", "职位", "国家", "备注", "感兴趣产品"]
         demo_rows = [
             {"公司": "Bosch Research", "职位": "Lead Engineer", "国家": "Germany", "备注": "欧洲产线精密装配检测方案评估，明确样机采购时间表", "感兴趣产品": "AGIBOT A3"},
@@ -376,15 +377,16 @@ def classify_leads(event_dir: Path, cfg: dict, llm: LLM, leads_file: Path | None
         ]
         _write_leads_xlsx(header, demo_rows, out_rows, demo_xlsx)
         st = _lead_stats(out_rows, [{"company": r["公司"], "title": r["职位"], "country": r["国家"], "notes": r["备注"], "interest": r["感兴趣产品"]} for r in demo_rows])
-        md_text = _leads_md(st, event_dir.name)
-        demo_md.write_text(md_text, encoding="utf-8")
-        return {"stats": st, "xlsx": demo_xlsx, "md": demo_md, "count": len(demo_rows), "high_count": 3}
+        md_text = _leads_text(st, event_dir.name)
+        from .word_export import write_document
+        write_document(demo_md, "客户线索分层示例（非真实客户）", md_text)
+        return {"stats": st, "xlsx": demo_xlsx, "docx": demo_md, "count": len(demo_rows), "high_count": 3}
 
     res = segment_leads(event_dir, target_file, cfg, llm)
     return {
         "stats": res["stats"],
         "xlsx": res["xlsx"],
-        "md": res["md"],
+        "docx": res["docx"],
         "count": res["stats"]["total"],
         "high_count": res["stats"]["intent"].get("high", 0)
     }
