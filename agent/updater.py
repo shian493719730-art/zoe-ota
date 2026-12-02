@@ -9,6 +9,7 @@ import os
 import shutil
 from pathlib import Path
 import requests
+from . import network
 
 DEFAULT_OTA_REPO = "shian493719730-art/zoe-ota"
 
@@ -81,12 +82,13 @@ def _resolve_candidate_bases() -> list[str]:
     bases = []
     custom_url = os.getenv("ZOE_UPDATE_URL", "").strip().rstrip("/")
     if custom_url:
-        bases.append(custom_url)
+        # 内网更新源独立运行，不先请求公网元数据，也不回退到公网。
+        return [custom_url]
 
     repo = os.getenv("ZOE_OTA_REPO", DEFAULT_OTA_REPO).strip() or DEFAULT_OTA_REPO
     # 1. 通过 jsDelivr 元数据接口实时获取最新 Git Tag（绕过 @main 分支 12 小时缓存）
     try:
-        r = requests.get(f"https://data.jsdelivr.com/v1/package/gh/{repo}", timeout=6)
+        r = network.get(f"https://data.jsdelivr.com/v1/package/gh/{repo}", timeout=6)
         if r.status_code == 200:
             versions = r.json().get("versions", [])
             if versions:
@@ -109,7 +111,7 @@ def _fetch_remote_manifest(timeout: int = 8) -> tuple[str | None, dict | None, s
     for base in _resolve_candidate_bases():
         url = f"{base}/manifest.json"
         try:
-            r = requests.get(url, timeout=timeout)
+            r = network.get(url, timeout=timeout)
             if r.status_code == 200:
                 data = r.json()
                 if isinstance(data, dict) and "version" in data and "files" in data:
@@ -122,7 +124,7 @@ def _fetch_remote_manifest(timeout: int = 8) -> tuple[str | None, dict | None, s
             elif r.status_code == 404:
                 last_err = "更新仓库尚未发布首个热更新包"
         except Exception as e:
-            last_err = f"检查更新连接超时或受限: {e}"
+            last_err = network.explain_error(e)
     return (best_base, best_manifest, "") if best_manifest else (None, None, last_err)
 
 
@@ -207,7 +209,7 @@ def apply_update(root_dir: Path) -> dict:
                 continue
             expected_sha = files_map.get(rel, "")
             url = f"{base}/{rel}"
-            r = requests.get(url, timeout=20)
+            r = network.get(url, timeout=20)
             if r.status_code != 200:
                 raise RuntimeError(f"下载 {rel} 失败 (HTTP {r.status_code})")
             content = r.content

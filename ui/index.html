@@ -722,7 +722,7 @@
 
   <!-- ==================== 6. 设置模态框 (Settings Modal) ==================== -->
   <div id="settings-modal" class="fixed inset-0 z-50 bg-black/50 backdrop-blur-md hidden flex items-center justify-center p-4">
-    <div class="bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl rounded-3xl max-w-lg w-full p-6 border border-zinc-200 dark:border-zinc-800 shadow-2xl space-y-4">
+    <div class="bg-white/95 dark:bg-zinc-900/95 backdrop-blur-2xl rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 border border-zinc-200 dark:border-zinc-800 shadow-2xl space-y-4">
       <div class="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3">
         <div class="font-extrabold text-sm text-zinc-900 dark:text-white flex items-center space-x-2.5">
           <div class="w-8 h-8 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shadow-xs">
@@ -764,7 +764,7 @@
               👁️
             </button>
           </div>
-          <p class="text-[10px] text-zinc-400 mt-1">密钥保存在本地电脑的 ~/.zoe/.env 中，完全物理隔离，不上传任何第三方云端。</p>
+          <p class="text-[10px] text-zinc-400 mt-1">密钥保存在本机，仅随请求发送给您配置的服务。公司资料请使用公司允许的网关。</p>
         </div>
 
         <div>
@@ -782,6 +782,31 @@
           <input type="text" id="cfg-model" value="claude-opus-5-5" placeholder="输入模型代号，例如 claude-opus-5-5" class="hidden w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white font-mono text-xs focus:outline-none focus:border-zinc-950 dark:focus:border-white transition">
         </div>
 
+        <details class="p-3 rounded-2xl border border-zinc-200 dark:border-zinc-700">
+          <summary class="font-bold cursor-pointer">公司网络与搜索设置</summary>
+          <div class="space-y-2 mt-3">
+            <label for="cfg-proxy" class="block">公司代理地址（留空沿用现有网络）</label>
+            <input id="cfg-proxy" type="text" placeholder="由 IT 提供，例如 http://proxy.company:8080" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+            <label for="cfg-no-proxy" class="block">直接连接的域名或 IP（逗号分隔）</label>
+            <input id="cfg-no-proxy" type="text" placeholder="例如 .company.com,10.0.0.0/8" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+            <label for="cfg-ca" class="block">公司 PEM 证书包路径（可选）</label>
+            <input id="cfg-ca" type="text" placeholder="IT 提供的本机证书文件路径" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+            <label for="cfg-update-url" class="block">公司内网更新地址（可选）</label>
+            <input id="cfg-update-url" type="text" placeholder="留空使用官方更新源" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+            <p class="text-[10px] text-zinc-500">填写内网更新地址后，仅访问该更新源。代理需账户认证时请由 IT 配置；证书始终校验。</p>
+            <label for="cfg-search-provider" class="block">搜索服务（使用公司允许的服务）</label>
+            <select id="cfg-search-provider" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+              <option value="ddg">免费公共搜索</option><option value="tavily">Tavily</option><option value="serper">Serper</option><option value="brave">Brave</option><option value="claude">Claude 内置搜索</option>
+            </select>
+            <label for="cfg-search-key" class="block">搜索服务 Key（可选，留空保留原值）</label>
+            <input id="cfg-search-key" type="password" placeholder="切换到需要 Key 的搜索服务时填写" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+          </div>
+        </details>
+        <div class="p-3 rounded-2xl border border-zinc-200 dark:border-zinc-700 space-y-2">
+          <button type="button" onclick="saveConfigSettings(true)" id="btn-check-connections" class="px-3 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 font-bold">保存并检测连接</button>
+          <p class="text-[10px] text-zinc-500">分别检测模型、搜索和更新入口，不上传业务资料或执行付费查询。</p>
+          <div id="cfg-connection-results" class="space-y-2" role="status" aria-live="polite"></div>
+        </div>
         <div class="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200/80 dark:border-zinc-700/80 flex items-center justify-between">
           <div>
             <div class="font-bold text-zinc-900 dark:text-white text-xs">在线热更新 (OTA)</div>
@@ -790,6 +815,12 @@
           <button type="button" id="btn-check-ota" onclick="checkForUpdates(false)" class="px-3 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-[11px] font-bold hover:opacity-90 transition active:scale-95">
             检查更新
           </button>
+        </div>
+        <div class="text-[11px] text-zinc-500">
+          无法联网更新时，可导入官方离线更新包。
+          <label for="offline-update-file" class="cursor-pointer underline">选择离线更新包</label>
+          <input id="offline-update-file" type="file" accept=".zip" class="hidden" onchange="importOfflineUpdate(event)">
+          <div id="cfg-offline-status" class="mt-1" role="status"></div>
         </div>
       </div>
 
@@ -2158,6 +2189,14 @@
 
         if (provEl) provEl.value = cfg.provider || 'openai_compat';
         if (baseEl) baseEl.value = cfg.base_url || '';
+        const net = cfg.network || {};
+        for (const [id, name] of [['cfg-proxy','ZOE_PROXY_URL'], ['cfg-no-proxy','ZOE_NO_PROXY'], ['cfg-ca','ZOE_CA_BUNDLE'], ['cfg-update-url','ZOE_UPDATE_URL']]) {
+          const el = document.getElementById(id);
+          if (el) el.value = net[name] || '';
+        }
+        const searchProvider = document.getElementById('cfg-search-provider');
+        if (searchProvider) searchProvider.value = cfg.search_provider || 'ddg';
+        for (const id of ['cfg-key', 'cfg-search-key']) { const el = document.getElementById(id); if (el) el.value = ''; }
         const curMod = cfg.model || 'claude-opus-5-5';
         if (modEl) modEl.value = curMod;
         const presetEl = document.getElementById('cfg-model-preset');
@@ -2190,11 +2229,11 @@
           if (statusText) statusText.innerText = '离线 Mock 模式';
         } else if (cfg.has_key) {
           if (indEl) {
-            indEl.innerText = '● 已配置凭证 (••••••••)';
+            indEl.innerText = '● 已配置凭证，连接待检测';
             indEl.className = 'text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400';
           }
           if (statusDot) statusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
-          if (statusText) statusText.innerText = `${displayMod} 就绪`;
+          if (statusText) statusText.innerText = `${displayMod} 已配置`;
         } else {
           if (indEl) {
             indEl.innerText = '○ 尚未配置 API Key';
@@ -2240,7 +2279,7 @@
       k.type = (k.type === 'password') ? 'text' : 'password';
     }
 
-    async function saveConfigSettings() {
+    async function saveConfigSettings(diagnose = false) {
       const btn = document.getElementById('btn-save-cfg');
       const prov = document.getElementById('cfg-provider')?.value || 'anthropic';
       const base = document.getElementById('cfg-base-url')?.value.trim() || '';
@@ -2255,6 +2294,12 @@
       if (key) {
         upd.LLM_API_KEY = key;
       }
+      for (const [id, name] of [['cfg-proxy','ZOE_PROXY_URL'], ['cfg-no-proxy','ZOE_NO_PROXY'], ['cfg-ca','ZOE_CA_BUNDLE'], ['cfg-update-url','ZOE_UPDATE_URL']]) {
+        upd[name] = document.getElementById(id)?.value.trim() || '';
+      }
+      upd.SEARCH_PROVIDER = document.getElementById('cfg-search-provider')?.value || 'ddg';
+      const searchKey = document.getElementById('cfg-search-key')?.value.trim();
+      if (searchKey) upd.SEARCH_API_KEY = searchKey;
 
       if (btn) {
         btn.disabled = true;
@@ -2270,8 +2315,8 @@
         const d = await res.json();
         if (d.ok) {
           showToast('配置已成功保存并实时生效！');
-          closeSettingsModal();
-          await loadConfig();
+          if (diagnose) { await checkConnections(); }
+          else { closeSettingsModal(); await loadConfig(); }
         } else {
           alert('保存失败: ' + (d.error || '未知错误'));
         }
@@ -2283,6 +2328,46 @@
           btn.innerText = '保存并实时生效';
         }
       }
+    }
+
+    async function checkConnections() {
+      const btn = document.getElementById('btn-check-connections');
+      const box = document.getElementById('cfg-connection-results');
+      btn.disabled = true; btn.innerText = '正在检测连接…';
+      box.textContent = '正在分别检查模型网关、搜索服务和更新源，请稍候。';
+      try {
+        const res = await fetch('/api/check_connections', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+        const data = await res.json();
+        box.replaceChildren();
+        for (const row of data.checks || []) {
+          const p = document.createElement('p');
+          p.textContent = `${row.name}：${row.message}${row.http_status ? `（HTTP ${row.http_status}）` : ''}`;
+          p.className = row.status === 'failed' ? 'text-rose-600' : 'text-zinc-600 dark:text-zinc-300';
+          box.appendChild(p);
+        }
+        if (!data.ok) box.textContent = data.message || '连接检测失败，请检查设置。';
+      } catch (e) { box.textContent = '连接检测失败，请稍后重试。'; }
+      finally { btn.disabled = false; btn.innerText = '保存并检测连接'; }
+    }
+
+    async function importOfflineUpdate(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const status = document.getElementById('cfg-offline-status');
+      try {
+        if (file.size > 16 * 1024 * 1024) throw new Error('更新包过大，请使用官方离线更新包。');
+        if (!confirm('确认安装此官方离线更新包？安装后请重新打开 Zoe。')) return;
+        status.textContent = '正在校验并安装离线更新包…';
+        const encoded = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1]);
+          reader.onerror = reject; reader.readAsDataURL(file);
+        });
+        const res = await fetch('/api/apply_offline_update', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({package_base64:encoded})});
+        const result = await res.json();
+        status.textContent = result.message || (result.ok ? '离线更新完成，请重新打开 Zoe。' : '离线更新失败。');
+      } catch (e) { status.textContent = e.message || '离线更新包无法读取。'; }
+      finally { event.target.value = ''; }
     }
 
     async function switchToMockQuickly() {

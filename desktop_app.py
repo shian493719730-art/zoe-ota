@@ -1150,6 +1150,14 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
 
             elif self.path == "/api/save_config":
                 upd = data.get("config", {})
+                from agent.network import validate_settings
+                try:
+                    upd.update(validate_settings(upd))
+                    if "SEARCH_PROVIDER" in upd and upd["SEARCH_PROVIDER"] not in ("ddg", "tavily", "serper", "brave", "claude"):
+                        raise ValueError("请选择受支持的搜索服务")
+                except ValueError as error:
+                    self._send_json({"ok": False, "error": str(error)})
+                    return
                 for k, v in upd.items():
                     os.environ[k] = str(v)
 
@@ -1212,6 +1220,29 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
                 from agent.updater import apply_update
                 res = apply_update(ROOT)
                 self._send_json(res)
+
+            elif self.path == "/api/check_connections":
+                from agent.connection_checks import check_connections
+                dispatcher.reload_config()
+                self._send_json(check_connections(dispatcher.cfg))
+
+            elif self.path == "/api/apply_offline_update":
+                import base64
+                import tempfile
+                from agent.offline_update import apply_offline_update
+                encoded = data.get("package_base64", "")
+                if not isinstance(encoded, str) or len(encoded) > 24 * 1024 * 1024:
+                    self._send_json({"ok": False, "message": "离线更新包过大或格式不正确"})
+                    return
+                try:
+                    raw = base64.b64decode(encoded, validate=True)
+                except Exception:
+                    self._send_json({"ok": False, "message": "离线更新包无法读取"})
+                    return
+                with tempfile.TemporaryDirectory(prefix="zoe-package-") as temp:
+                    package = Path(temp) / "update.zip"
+                    package.write_bytes(raw)
+                    self._send_json(apply_offline_update(ROOT, package))
 
             elif self.path == "/api/restart_app":
                 import subprocess
@@ -1362,6 +1393,9 @@ class DesktopApiHandler(http.server.SimpleHTTPRequestHandler):
                 "version": ver["version"],
                 "build": ver["build"],
             }
+            from agent.network import public_settings
+            safe_cfg["network"] = public_settings()
+            safe_cfg["has_search_key"] = bool(cfg["search"].get("api_key"))
             self._send_json(safe_cfg)
         else:
             super().do_GET()

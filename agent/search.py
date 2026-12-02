@@ -13,7 +13,7 @@ def _patch_ddgs_ssl():
                 return orig_fn(verify)
             except ValueError:
                 import ssl
-                return ssl.create_default_context()
+                return ssl.create_default_context(cafile=verify if isinstance(verify, str) else None)
         h2_mod._get_random_ssl_context = safe_ssl_context
     except Exception:
         pass
@@ -27,6 +27,7 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 import requests
 from .event_matching import normalize_query
+from . import network
 
 
 class SearchError(Exception):
@@ -154,9 +155,12 @@ class Searcher:
         reg = "cn-zh" if is_cn else "wt-wt"
         try:
             try:
-                d_ctx = DDGS(timeout=6)
+                d_ctx = DDGS(**network.search_options())
             except TypeError:
-                d_ctx = DDGS()
+                # 旧版本不支持自定义证书时明确报错，不能静默忽略公司设置。
+                if network.search_options().get("verify") is not True:
+                    raise SearchError("当前搜索组件不支持公司证书包，请使用受支持的搜索 API")
+                d_ctx = DDGS(proxy=network.search_options().get("proxy"), timeout=6)
             with d_ctx as d:
                 if news:
                     rows = list(d.news(q, max_results=self.n, timelimit=tl, region=reg)) if tl else list(d.news(q, max_results=self.n, region=reg))
@@ -177,7 +181,7 @@ class Searcher:
             body["topic"] = "news"
         if since_days:
             body["days" if news else "time_range"] = since_days if news else {"d": "day", "w": "week", "m": "month", "y": "year"}[_span(since_days)]
-        r = requests.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {self.key}"}, json=body, timeout=40)
+        r = network.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {self.key}"}, json=body, timeout=40)
         if r.status_code != 200:
             raise SearchError(f"tavily {r.status_code}: {r.text[:200]}")
         return [Hit(x.get("title", ""), x.get("url", ""), x.get("content", ""), x.get("published_date", "") or "")
@@ -192,7 +196,7 @@ class Searcher:
         if sp:
             body["tbs"] = f"qdr:{sp}"
         ep = "news" if news else "search"
-        r = requests.post(f"https://google.serper.dev/{ep}", headers={"X-API-KEY": self.key, "Content-Type": "application/json"}, json=body, timeout=40)
+        r = network.post(f"https://google.serper.dev/{ep}", headers={"X-API-KEY": self.key, "Content-Type": "application/json"}, json=body, timeout=40)
         if r.status_code != 200:
             raise SearchError(f"serper {r.status_code}: {r.text[:200]}")
         rows = r.json().get("news" if news else "organic", [])
@@ -207,7 +211,7 @@ class Searcher:
         if sp:
             params["freshness"] = "p" + sp
         ep = "news/search" if news else "web/search"
-        r = requests.get(f"https://api.search.brave.com/res/v1/{ep}", headers={"X-Subscription-Token": self.key, "Accept": "application/json"}, params=params, timeout=40)
+        r = network.get(f"https://api.search.brave.com/res/v1/{ep}", headers={"X-Subscription-Token": self.key, "Accept": "application/json"}, params=params, timeout=40)
         if r.status_code != 200:
             raise SearchError(f"brave {r.status_code}: {r.text[:200]}")
         d = r.json()
@@ -225,7 +229,7 @@ class Searcher:
                 "messages": [{"role": "user", "content": f"Search the web for: {query}\nReply with one short line only."}],
                 "tools": [tool]}
         url = (self.llm.base_url or "https://api.anthropic.com") + "/v1/messages"
-        r = requests.post(url, headers={"x-api-key": self.llm.api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}, json=body, timeout=120)
+        r = network.post(url, headers={"x-api-key": self.llm.api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"}, json=body, timeout=120)
         if r.status_code != 200:
             raise SearchError(f"claude 搜索失败 {r.status_code}: {r.text[:200]}")
         self.llm.calls += 1

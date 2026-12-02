@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import requests
 from .search import FileCache
+from . import network
 
 NO_FETCH = ("linkedin.com", "instagram.com", "facebook.com", "x.com", "twitter.com",
             "tiktok.com", "weibo.com", "xiaohongshu.com", "youtube.com", "youtu.be")
@@ -37,7 +38,7 @@ class Fetcher:
         if c is not None:
             return c
         try:
-            r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en,zh;q=0.8"}, timeout=20)
+            r = network.get(url, headers={"User-Agent": UA, "Accept-Language": "en,zh;q=0.8"}, timeout=20)
         except requests.RequestException as e:
             return {"ok": False, "status": f"error:{type(e).__name__}", "title": "", "text": ""}
         if r.status_code != 200 or "html" not in r.headers.get("content-type", "html"):

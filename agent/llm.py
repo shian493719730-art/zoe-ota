@@ -18,6 +18,7 @@ import json
 import re
 import time
 import requests
+from . import network
 
 
 class LLMError(Exception):
@@ -218,34 +219,14 @@ class LLM:
 
     # ---------- 各家协议 ----------
     def _post(self, url, headers, body):
-        from urllib.parse import urlparse
-        host = (urlparse(url).hostname or "").lower()
-        is_internal = (
-            host.endswith(".agibot.com")
-            or host == "agibot.com"
-            or host in ("localhost", "127.0.0.1")
-            or host.startswith(("10.", "192.168.", "172."))
-        )
-        verify_ssl = True
         for attempt in range(4):
             try:
-                r = requests.post(url, headers=headers, json=body, timeout=self.timeout, verify=verify_ssl)
+                r = network.post(url, headers=headers, json=body, timeout=self.timeout)
             except requests.exceptions.SSLError as e:
-                if is_internal and verify_ssl:
-                    verify_ssl = False
-                    try:
-                        import urllib3
-                        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-                    except Exception:
-                        pass
-                    continue
-                if attempt == 3:
-                    raise LLMError(f"SSL 证书校验失败: {e}")
-                time.sleep(2 ** attempt)
-                continue
+                raise LLMError(network.explain_error(e)) from None
             except requests.RequestException as e:
                 if attempt == 3:
-                    raise LLMError(f"网络错误: {e}")
+                    raise LLMError(network.explain_error(e)) from None
                 time.sleep(2 ** attempt)
                 continue
             if r.status_code in (429, 500, 502, 503, 529) and attempt < 3:
